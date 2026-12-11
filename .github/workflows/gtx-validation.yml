@@ -2,6 +2,14 @@ name: GTX source validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['codex/gtx1660ti-6gb']
+    paths:
+      - 'apps/larp/**'
+      - 'crates/**'
+      - 'shaders/**'
+      - 'scripts/**'
+      - '.github/workflows/gtx-validation.yml'
   pull_request:
     paths:
       - 'apps/larp/**'
@@ -29,6 +37,11 @@ jobs:
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $dxc) { throw 'Windows SDK DXC is missing.' }
           "DXC=$($dxc.FullName)" >> $env:GITHUB_ENV
+      - name: Set test-build identity
+        shell: pwsh
+        run: |
+          $id = $env:GITHUB_SHA.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
+          "VODKA_BUILD_ID=$id" >> $env:GITHUB_ENV
       - name: Build and validate both RTX and no-RT HLSL outputs
         run: cargo build --release --locked -p larp --target x86_64-pc-windows-msvc
       - name: Shader replacement regression tests
@@ -53,6 +66,68 @@ jobs:
             }
           }
           if ($count -lt 64) { throw "Expected at least 64 GTX variants; found $count." }
+      - name: Package the Windows GTX test build
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'vodka-gtx1660ti-win64'
+          New-Item -ItemType Directory -Path $package -Force | Out-Null
+          New-Item -ItemType Directory -Path "$package/scripts", "$package/docs", "$package/licenses" -Force | Out-Null
+          Copy-Item 'target/x86_64-pc-windows-msvc/release/vodka.exe' "$package/vodka.exe"
+          Copy-Item 'target/shader-replace' "$package/shader-replace" -Recurse
+          Copy-Item 'scripts/get-runtimes.ps1', 'scripts/play-gtx1660ti.ps1' "$package/scripts"
+          Copy-Item 'docs/GTX1660TI.md', 'docs/GTX-study.md' "$package/docs"
+          Copy-Item 'LICENSE', 'README.md' $package
+          Copy-Item 'crates/larp-gpu/d3d12ma/LICENSE.txt' "$package/licenses/D3D12MA-LICENSE.txt"
+          Copy-Item 'crates/larp-gpu/d3d12ma/NOTICES.txt' "$package/licenses/D3D12MA-NOTICES.txt"
+          Copy-Item 'crates/larp-ultrawide/CREDITS.txt' "$package/licenses/VI-Ultrawide-CREDITS.txt"
+          Copy-Item 'third-party/libdeflate-1.27/COPYING' "$package/licenses/libdeflate-COPYING.txt"
+          Copy-Item 'third-party/opus-1.5.2/COPYING' "$package/licenses/opus-COPYING.txt"
+          $marker = 'VODKA-BUILD-ID:' + $env:VODKA_BUILD_ID + ';'
+          $bytes = [IO.File]::ReadAllBytes("$package/vodka.exe")
+          if (-not [Text.Encoding]::Latin1.GetString($bytes).Contains($marker)) { throw 'Executable build identity mismatch.' }
+          & "$package/vodka.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Windows command-line smoke test failed.' }
+          $variants = @(Get-ChildItem "$package/shader-replace/no-rt/*.dxil")
+          if ($variants.Count -lt 64) { throw 'GTX sidecars are missing from the package.' }
+          @{
+            commit = $env:GITHUB_SHA
+            build_id = $env:VODKA_BUILD_ID
+            run = "https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            source = "https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
+            target = 'x86_64-pc-windows-msvc'
+            no_rt_shaders = $variants.Count
+          } | ConvertTo-Json | Set-Content "$package/BUILD-INFO.json" -Encoding utf8
+          @'
+          VODKA GTX 1660 Ti Windows x64 test build
+
+          Extract the complete archive to a writable folder outside your game directory.
+          Open PowerShell in that folder. Install the verified runtimes once:
+
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "& '.\scripts\get-runtimes.ps1' -Components D3D12,FSR,SDL3"
+
+          Then launch your own game copy (replace the example folder):
+
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\play-gtx1660ti.ps1 -GameDir 'D:\Games\MyDump'
+
+          This archive contains the command-line vodka.exe, compiled shaders, licenses
+          and GTX launch script. Runtimes download from their original publishers.
+          The preset uses Series S, 720p, FSR Quality, reduced textures and no frame generation.
+          Lighting/shadows/reflections use an experimental no-DXR approximation.
+          No game files are included. See docs/GTX1660TI.md and BUILD-INFO.json.
+          '@ | Set-Content "$package/TESTING.txt" -Encoding utf8
+          Get-ChildItem $package -File -Recurse | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($package, $_.FullName).Replace([char]92, [char]47)
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $relative
+          } | Set-Content "$package/SHA256SUMS.txt" -Encoding ascii
+          "GTX_PACKAGE=$package" >> $env:GITHUB_ENV
+      - name: Upload the Windows executable and GTX shaders
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vodka-gtx1660ti-win64
+          path: ${{ env.GTX_PACKAGE }}
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
 
   launcher:
     runs-on: windows-latest
