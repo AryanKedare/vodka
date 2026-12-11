@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // caf96a3229145fa6, compute: CollisionRaytraced, the collision of each record of a buffer of moving
 // points (96 bytes a record, the table at root parameter 1 +0x140) with the scene: one ray from the
 // point's previous position (table +0x20) toward its record position, and on a hit the record is
@@ -89,7 +90,11 @@ struct SPIRV_Cross_Input
 
 // The host top level of the structure view this program traces (caf96a3229145fa6.compute.views):
 // view 0, table root parameter 1 +0x60 (console s_load_dwordx4 at 0x227C).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene : register(t248, space1);
+#else
+static const uint scene = 0u;
+#endif
 
 // Group-shared memory: words 1024 to 1026 are the translation's exchange between the console wave's
 // two halves; the walk's stack, which used the words below them, is gone.
@@ -3318,7 +3323,11 @@ void comp_main()
                                 if ((0.0f <= rq_tmax) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                 {
                                     RayDesc rq_ray = { rq_origin, 0.0f, rq_direction, rq_tmax };
+#ifndef LARP_NO_RT
                                     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                    LarpNoRtQuery rq = { 0u };
+#endif
                                     rq.TraceRayInline(scene, RAY_FLAG_NONE, _4196, rq_ray);
                                     while (rq.Proceed())
                                     {

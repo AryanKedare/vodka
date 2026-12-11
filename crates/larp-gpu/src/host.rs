@@ -1629,8 +1629,29 @@ fn vkd3d_reports_faults() -> Option<String> {
 
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
+static HOST: OnceLock<Option<Host>> = OnceLock::new();
+
+/// Read the device without starting its initialization. Shader replacement
+/// identity can be requested while the host is being created.
+pub(crate) fn host_if_initialized() -> Option<&'static Host> {
+    HOST.get().and_then(Option::as_ref)
+}
+
+/// Inline ray queries need DXR 1.1. GTX's raster/mesh path must never create
+/// an empty acceleration structure merely to turn ray tracing off.
+pub(crate) fn supports_ray_queries(device: &ID3D12Device) -> bool {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+    // SAFETY: the query fills the correctly sized, initialized structure.
+    unsafe {
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS5,
+            (&raw mut options).cast(),
+            size_of_val(&options) as u32,
+        ).is_ok() && options.RaytracingTier.0 >= D3D12_RAYTRACING_TIER_1_1.0
+    }
+}
+
 pub(crate) fn host() -> Option<&'static Host> {
-    static HOST: OnceLock<Option<Host>> = OnceLock::new();
     HOST.get_or_init(|| match create() {
         Ok(host) => Some(host),
         Err(e) => {
@@ -1692,11 +1713,9 @@ fn create() -> windows::core::Result<Host> {
                 dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
             }
         }
-        let mut device: Option<ID3D12Device> = None;
-        D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
-        let device = device.ok_or_else(windows::core::Error::empty)?;
+        let device = high_performance_device()?;
         // Before any swap chain is made (skip Streamline if Intel XeSS FG is requested).
-        if !crate::xefg::on() {
+        if supports_ray_queries(&device) && !crate::xefg::on() {
             crate::streamline::init(&device);
         }
         #[cfg(feature = "aftermath")]
@@ -1782,6 +1801,76 @@ fn create() -> windows::core::Result<Host> {
             adapter,
         })
     }
+}
+
+/// Match the launcher's high-performance adapter selection on hybrid laptops.
+/// The default adapter on a Ryzen 4900H laptop can be its integrated Radeon.
+/// Keep the normal enumeration fallback for systems without IDXGIFactory6.
+fn high_performance_device() -> windows::core::Result<ID3D12Device> {
+    // SAFETY: COM enumeration and device creation use live interfaces/out pointers.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+        let preferred = factory.cast::<IDXGIFactory6>().ok();
+        let mut last_error = windows::core::Error::new(
+            DXGI_ERROR_UNSUPPORTED,
+            "no hardware D3D12 adapter with Shader Model 6.6, mesh shaders, Resource Binding Tier 3 and wave32",
+        );
+        for index in 0.. {
+            let adapter = match &preferred {
+                Some(factory) => factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+                    index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                ),
+                None => factory.EnumAdapters1(index),
+            };
+            let adapter = match adapter {
+                Ok(adapter) => adapter,
+                Err(error) if error.code() == DXGI_ERROR_NOT_FOUND => break,
+                Err(error) => return Err(error),
+            };
+            let desc = adapter.GetDesc1()?;
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                continue;
+            }
+            let mut device: Option<ID3D12Device> = None;
+            let result = D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device)
+                .and_then(|()| device.ok_or_else(windows::core::Error::empty))
+                .and_then(|device| required_shader_features(&device).map(|()| device));
+            match result {
+                Ok(device) => {
+                    let name = String::from_utf16_lossy(&desc.Description);
+                    tracing::info!(adapter = name.trim_end_matches('\0'), vram_mb = desc.DedicatedVideoMemory >> 20,
+                        hardware_rt = supports_ray_queries(&device), "host device: selected high-performance adapter");
+                    return Ok(device);
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        Err(last_error)
+    }
+}
+
+/// DXR is optional, but the mesh shader and bindless contracts are not.
+fn required_shader_features(device: &ID3D12Device) -> windows::core::Result<()> {
+    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
+    let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+    let mut binding = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+    let mut wave = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+    // SAFETY: every feature query receives its own correctly sized structure.
+    unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut model).cast(), size_of_val(&model) as u32)?;
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut mesh).cast(), size_of_val(&mesh) as u32)?;
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut binding).cast(), size_of_val(&binding) as u32)?;
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut wave).cast(), size_of_val(&wave) as u32)?;
+    }
+    if model.HighestShaderModel.0 < D3D_SHADER_MODEL_6_6.0
+        || mesh.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED
+        || binding.ResourceBindingTier.0 < D3D12_RESOURCE_BINDING_TIER_3.0
+        || !wave.WaveOps.as_bool() || wave.WaveLaneCountMin > 32 || wave.WaveLaneCountMax < 32
+    {
+        return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED,
+            "the selected GPU needs Shader Model 6.6, mesh shaders, Resource Binding Tier 3 and wave32; update Windows/GPU drivers and select the GTX 16-series or RTX adapter"));
+    }
+    Ok(())
 }
 
 /// What the host device must have for the layer's barriers: D3D12 enhanced

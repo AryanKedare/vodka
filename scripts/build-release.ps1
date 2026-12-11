@@ -230,6 +230,21 @@ $shaderFiles = foreach ($source in $sources) {
         throw "Shader metadata '$path' differs from its source. Rebuild before packaging."
     }
     $output
+    # GTX sidecars are compiled from the same sources with LARP_NO_RT.
+    # Require and package them too; shipping just vodka.exe cannot enable GTX.
+    if ($source.Extension -eq '.hlsl' -and
+        (Get-Content -Raw -LiteralPath $source.FullName).Contains('LARP_NO_RT')) {
+        $noRtPath = Join-Path (Join-Path $shaderOutput 'no-rt') $name
+        if (-not (Test-Path -LiteralPath $noRtPath -PathType Leaf)) {
+            throw "Missing GTX shader output '$noRtPath'. Rebuild before packaging."
+        }
+        $noRtOutput = Get-Item -LiteralPath $noRtPath
+        if ($noRtOutput.Length -lt 32 -or $noRtOutput.LastWriteTimeUtc -lt $source.LastWriteTimeUtc -or
+            ($latestInclude -and $noRtOutput.LastWriteTimeUtc -lt $latestInclude.LastWriteTimeUtc)) {
+            throw "GTX shader output '$noRtPath' is incomplete or stale. Rebuild before packaging."
+        }
+        $noRtOutput
+    }
 }
 
 
@@ -243,7 +258,8 @@ $backup = Join-Path $stage 'previous'
 
 $rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
 $subfolders = @{
-    'scripts' = '^get-runtimes\.ps1$'
+    'scripts' = '^(get-runtimes|play-gtx1660ti)\.ps1$'
+    'docs' = '^GTX(1660TI|-study)\.md$'
     'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS)\.txt$'
     'shader-replace' = '^[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface)$'
 }
@@ -252,6 +268,9 @@ $copies = [ordered]@{
     'README.md' = 'README.md'
     'CHANGELOG.md' = 'CHANGELOG.md'
     'scripts/get-runtimes.ps1' = 'scripts\get-runtimes.ps1'
+    'scripts/play-gtx1660ti.ps1' = 'scripts\play-gtx1660ti.ps1'
+    'docs/GTX1660TI.md' = 'docs\GTX1660TI.md'
+    'docs/GTX-study.md' = 'docs\GTX-study.md'
     'licenses/D3D12MA-LICENSE.txt' = 'crates\larp-gpu\d3d12ma\LICENSE.txt'
     'licenses/D3D12MA-NOTICES.txt' = 'crates\larp-gpu\d3d12ma\NOTICES.txt'
     'licenses/VI-Ultrawide-CREDITS.txt' = 'crates\larp-ultrawide\CREDITS.txt'
@@ -270,6 +289,16 @@ if (Test-Path -LiteralPath $release) {
         }
         if ($item.PSIsContainer -and $subfolders.ContainsKey($item.Name)) {
             foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
+                if ($item.Name -eq 'shader-replace' -and $file.Name -eq 'no-rt' -and $file.PSIsContainer -and
+                    -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    foreach ($sidecar in Get-ChildItem -LiteralPath $file.FullName -Force) {
+                        if ($sidecar.PSIsContainer -or ($sidecar.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                            $sidecar.Name -notmatch '^[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.dxil$') {
+                            throw "Move '$($sidecar.FullName)' out of the release folder before rebuilding."
+                        }
+                    }
+                    continue
+                }
                 if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                     $file.Name -notmatch $subfolders[$item.Name]) {
                     throw "Move '$($file.FullName)' out of the release folder before rebuilding."
@@ -292,14 +321,19 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo $copies[$name]) -Destination (Join-Path $payload $name)
     }
     foreach ($shader in $shaderFiles) {
-        Copy-Item -LiteralPath $shader.FullName -Destination (Join-Path $payload 'shader-replace')
+        $relative = $shader.FullName.Substring($shaderOutput.Length).TrimStart([char[]]'\/')
+        $destination = Join-Path (Join-Path $payload 'shader-replace') $relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        Copy-Item -LiteralPath $shader.FullName -Destination $destination
     }
 
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $stage $zipName
     $entryNames = @('vodka.exe', 'vodka-launcher.exe') + @($copies.Keys) +
-        @($shaderFiles | ForEach-Object { "shader-replace/$($_.Name)" })
+        @($shaderFiles | ForEach-Object {
+            'shader-replace/' + $_.FullName.Substring($shaderOutput.Length).TrimStart([char[]]'\/').Replace([char]92, [char]47)
+        })
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($entryName in $entryNames) {

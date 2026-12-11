@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // f22a76fcb967ee59, compute: ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -186,11 +187,23 @@ cbuffer _42_44 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 8; sites 1, 3).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _36 : register(t248, space1);
+#else
+static const uint _36 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 24; site 2).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _37 : register(t249, space1);
+#else
+static const uint _37 = 0u;
+#endif
 // The host top level of structure view 2 (table at root parameter 1, dword 48; sites 4, 5).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _38 : register(t250, space1);
+#else
+static const uint _38 = 0u;
+#endif
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
 Buffer<float4> heap_Buffer_float4(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -207,11 +220,31 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _48[512];
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1183;
+#else
+static LarpNoRtQuery _1183 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1492;
+#else
+static LarpNoRtQuery _1492 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1618;
+#else
+static LarpNoRtQuery _1618 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1984;
+#else
+static LarpNoRtQuery _1984 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _2174;
+#else
+static LarpNoRtQuery _2174 = { 0u };
+#endif
 
 void comp_main()
 {

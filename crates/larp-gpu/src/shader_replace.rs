@@ -46,10 +46,12 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use larp_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use larp_shader::emit::{
-    HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_DATA_SPACE,
-    USER_GROUP_BASE, UserData,
+    HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES,
+    StaticSampler, USER_DATA_SPACE, USER_GROUP_BASE, UserData,
 };
-use larp_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
+use larp_shader::{
+    Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind,
+};
 
 /// The stages a replacement can be for, as the layer names them.
 const STAGES: [(&str, ShaderKind); 4] = [
@@ -168,6 +170,11 @@ struct File {
     heap: bool,
     /// Its `.interface` file, for a program that does not translate.
     interface: Option<Interface>,
+    /// Inline ray queries or an acceleration-structure resource in the DXIL.
+    ray_queries: bool,
+    /// The same pass compiled without DXR. It inherits the portable interface,
+    /// but never the acceleration-structure declarations in `.views`.
+    no_rt: Option<Box<File>>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -201,10 +208,60 @@ struct Interface {
     samplers: Vec<([u32; 4], bool)>,
 }
 
-/// The usable file for program `hash` of `stage`.
-fn file(hash: &str, stage: &str) -> Option<&'static File> {
+/// Whether the initialized host needs the no-DXR approximation. Offline
+/// translation does not create a GPU just to choose a replacement. An unknown
+/// device is not cached, so the first runtime translation uses its actual tier.
+pub(crate) fn no_rt_mode() -> bool {
+    static MODE: OnceLock<bool> = OnceLock::new();
+    let Some(host) = crate::host::host_if_initialized() else {
+        return false;
+    };
+    *MODE.get_or_init(|| {
+        let no_rt = !crate::host::supports_ray_queries(&host.device);
+        if no_rt {
+            tracing::warn!(
+                "no-DXR GPU: using approximate no-RT shader variants; ray-traced shadows, occlusion, reflections \
+                 and indirect lighting are incomplete (every traced ray misses)"
+            );
+        }
+        no_rt
+    })
+}
+
+/// Reads DXIL's declared inline-ray-query requirement (SFI0). The resource
+/// check also covers a replacement whose structure is declared without a query.
+pub(crate) fn requires_ray_queries(dxil: &[u8]) -> bool {
+    Container::parse(dxil).is_ok_and(|c| {
+        c.part(FourCC::SFI0)
+            .and_then(|p| p.data.get(..8))
+            .is_some_and(|bytes| {
+                u64::from_le_bytes(bytes.try_into().expect("8 bytes")) & 0x10_0000 != 0
+            })
+            || bindings(&c).is_ok_and(|b| b.iter().any(|b| b.structure))
+    })
+}
+
+fn selected(file: &File, no_rt: bool) -> Option<&File> {
+    if no_rt && file.ray_queries {
+        file.no_rt.as_deref()
+    } else {
+        Some(file)
+    }
+}
+
+fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     files().get(&(ReplacementHash::parse(hash)?, stage))
+}
+
+/// A missing or invalid no-RT variant never falls back to an unsupported DXR
+/// binary. The pipeline builder diagnoses and rejects the untranslated query.
+fn file(hash: &str, stage: &str) -> Option<&'static File> {
+    selected(entry(hash, stage)?, no_rt_mode())
+}
+
+pub(crate) fn uses_no_rt(hash: &str, stage: &str) -> bool {
+    no_rt_mode() && entry(hash, stage).is_some_and(|f| f.ray_queries && f.no_rt.is_some())
 }
 
 /// Reads the folder, once. Called at the start of `larp run` and
@@ -222,53 +279,59 @@ fn files() -> &'static HashMap<ReplacementKey, File> {
 /// A deterministic digest of every active shader replacement (bytes, `.views`,
 /// and `.interface`), for the pipeline warm manifest (`pipeline::manifest`).
 pub(crate) fn identity() -> [u8; 32] {
-    static IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
-    *IDENTITY.get_or_init(|| {
-        let mut hash = blake3::Hasher::new();
-        let Some(Ok(files)) = FOLDER.get() else {
-            hash.update(b"no shader replacements");
-            return *hash.finalize().as_bytes();
-        };
-        let mut keys: Vec<&ReplacementKey> = files.keys().collect();
-        keys.sort_unstable_by_key(|k| (k.0.0, k.1));
-        hash.update(&(keys.len() as u64).to_le_bytes());
-        for key in keys {
-            let file = &files[key];
-            hash.update(&key.0.0.to_le_bytes());
-            hash.update(&(key.1.len() as u64).to_le_bytes());
-            hash.update(key.1.as_bytes());
-            hash.update(&(file.bytes.len() as u64).to_le_bytes());
-            hash.update(&file.bytes);
-            hash.update(&[u8::from(file.heap)]);
-            hash.update(&(file.views.len() as u64).to_le_bytes());
-            for v in &file.views {
-                hash.update(&v.slot.to_le_bytes());
-                hash.update(&v.dword.to_le_bytes());
-                hash.update(&[u8::from(v.positions)]);
-            }
-            match &file.interface {
-                Some(iface) => {
-                    hash.update(&[1]);
-                    hash.update(&[u8::from(iface.group_base.is_some())]);
-                    hash.update(&iface.group_base.unwrap_or(0).to_le_bytes());
-                    hash.update(&[u8::from(iface.strides)]);
-                    hash.update(&(iface.samplers.len() as u64).to_le_bytes());
-                    for (words, cmp) in &iface.samplers {
-                        for w in words {
-                            hash.update(&w.to_le_bytes());
-                        }
-                        hash.update(&[u8::from(*cmp)]);
-                    }
-                }
-                None => {
-                    hash.update(&[0]);
-                }
-            }
-        }
-        *hash.finalize().as_bytes()
-    })
+    identity_for(FOLDER.get().and_then(|f| f.as_ref().ok()), no_rt_mode())
 }
 
+/// Hash the active variants, including a missing variant, rather than caching
+/// the pre-device choice or accidentally sharing an RTX warm manifest on GTX.
+fn identity_for(files: Option<&HashMap<ReplacementKey, File>>, no_rt: bool) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(&[u8::from(no_rt)]);
+    let Some(files) = files else {
+        hash.update(b"no shader replacements");
+        return *hash.finalize().as_bytes();
+    };
+    let mut keys: Vec<&ReplacementKey> = files.keys().collect();
+    keys.sort_unstable_by_key(|k| (k.0.0, k.1));
+    hash.update(&(keys.len() as u64).to_le_bytes());
+    for key in keys {
+        hash.update(&key.0.0.to_le_bytes());
+        hash.update(&(key.1.len() as u64).to_le_bytes());
+        hash.update(key.1.as_bytes());
+        let Some(file) = selected(&files[key], no_rt) else {
+            hash.update(b"missing no-rt variant");
+            continue;
+        };
+        hash.update(&(file.bytes.len() as u64).to_le_bytes());
+        hash.update(&file.bytes);
+        hash.update(&[u8::from(file.heap)]);
+        hash.update(&(file.views.len() as u64).to_le_bytes());
+        for v in &file.views {
+            hash.update(&v.slot.to_le_bytes());
+            hash.update(&v.dword.to_le_bytes());
+            hash.update(&[u8::from(v.positions)]);
+        }
+        match &file.interface {
+            Some(iface) => {
+                hash.update(&[1]);
+                hash.update(&[u8::from(iface.group_base.is_some())]);
+                hash.update(&iface.group_base.unwrap_or(0).to_le_bytes());
+                hash.update(&[u8::from(iface.strides)]);
+                hash.update(&(iface.samplers.len() as u64).to_le_bytes());
+                for (words, cmp) in &iface.samplers {
+                    for w in words {
+                        hash.update(&w.to_le_bytes());
+                    }
+                    hash.update(&[u8::from(*cmp)]);
+                }
+            }
+            None => {
+                hash.update(&[0]);
+            }
+        }
+    }
+    *hash.finalize().as_bytes()
+}
 /// The replacements' folder: `LARP_SHADER_REPLACE` when set, else the
 /// first that exists of `<executable's folder>\shader-replace` and
 /// `<executable's folder>\..\..\shader-replace`.
@@ -327,16 +390,30 @@ fn retired(name: &str) -> bool {
 fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
     let mut files = HashMap::new();
     let mut refused = 0u64;
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("the replacement shaders' folder {} cannot be read: {e}", dir.display()))?;
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    let entries = std::fs::read_dir(dir).map_err(|e| {
+        format!(
+            "the replacement shaders' folder {} cannot be read: {e}",
+            dir.display()
+        )
+    })?;
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
     paths.sort();
-    let (declarations, paths): (Vec<PathBuf>, Vec<PathBuf>) =
-        paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
-    let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
-        paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
+    let (declarations, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .into_iter()
+        .partition(|p| p.extension().is_some_and(|e| e == "views"));
+    let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .into_iter()
+        .partition(|p| p.extension().is_some_and(|e| e == "interface"));
     for path in paths {
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| retired(n)) {
+        if let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| retired(n))
+        {
             tracing::info!(file = %path.display(), "shader replacement {name} is retired; the translation is used");
             continue;
         }
@@ -351,7 +428,10 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
         }
     }
     for path in declarations {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         let declared = key(name, ".views").ok_or_else(|| {
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.views".to_owned()
         });
@@ -373,8 +453,13 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
                 }
                 Err(why) => {
                     // The container was written to trace these views: without them it is not used.
-                    let name = files.remove(&key).map(|f| f.path.display().to_string()).unwrap_or_default();
-                    Err(format!("{why}; the replacement {name} beside it is not used"))
+                    let name = files
+                        .remove(&key)
+                        .map(|f| f.path.display().to_string())
+                        .unwrap_or_default();
+                    Err(format!(
+                        "{why}; the replacement {name} beside it is not used"
+                    ))
                 }
             }
         });
@@ -384,13 +469,22 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
         }
     }
     for path in interfaces {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         let declared = key(name, ".interface")
-            .ok_or_else(|| "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.interface".to_owned())
+            .ok_or_else(|| {
+                "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.interface"
+                    .to_owned()
+            })
             .and_then(|(hash, stage, _)| {
                 let key = (hash, stage);
                 if !files.contains_key(&key) {
-                    return Err(format!("an interface with no usable {}.{}.dxil beside it", key.0, key.1));
+                    return Err(format!(
+                        "an interface with no usable {}.{}.dxil beside it",
+                        key.0, key.1
+                    ));
                 }
                 let interface = read_interface(&path)?;
                 files.get_mut(&key).expect("checked above").interface = Some(interface);
@@ -401,12 +495,47 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
             tracing::warn!(file = %path.display(), "shader replacement interface refused: {why}");
         }
     }
+    for file in files.values_mut().filter(|f| f.ray_queries) {
+        let Some(name) = file.path.file_name() else {
+            continue;
+        };
+        let path = dir.join("no-rt").join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let variant = load(&path).and_then(|(_, mut variant)| {
+            if variant.ray_queries
+                || variant.bindings.iter().any(|b| {
+                    b.kind == 7
+                        && b.space == ROOT_CBV_SPACE
+                        && (0..RTAS_VIEWS)
+                            .map(|k| crate::rt::SLOT_INSTANCES + k)
+                            .chain([crate::rt::SLOT_POOL, SLOT_RT_COUNTS])
+                            .any(|slot| (b.lower..=b.upper).contains(&u32::from(slot)))
+                })
+            {
+                return Err(
+                    "no-RT variant still requires ray queries or host RT buffers".to_owned(),
+                );
+            }
+            variant.interface.clone_from(&file.interface);
+            Ok(variant)
+        });
+        match variant {
+            Ok(variant) => file.no_rt = Some(Box::new(variant)),
+            Err(why) => {
+                refused += 1;
+                tracing::warn!(file = %path.display(), "no-RT shader replacement refused: {why}");
+            }
+        }
+    }
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         folder = %dir.display(),
         usable = files.len(),
         with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
         with_interface = files.values().filter(|f| f.interface.is_some()).count(),
+        with_no_rt = files.values().filter(|f| f.no_rt.is_some()).count(),
         refused,
         "shader replacements: folder read"
     );
@@ -522,7 +651,10 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
 /// A file of the folder: its key (hash, stage) and contents, or why it is
 /// refused.
 fn load(path: &Path) -> Result<(ReplacementKey, File), String> {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
     let Some((hash, stage, kind)) = key(name, ".dxil") else {
         return Err(
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
@@ -533,15 +665,22 @@ fn load(path: &Path) -> Result<(ReplacementKey, File), String> {
     if c.size != bytes.len() {
         return Err(format!("{} bytes, its container {}", bytes.len(), c.size));
     }
-    let part = c.part(FourCC::DXIL).ok_or("a container without a DXIL part")?;
-    let program = DxilProgram::parse(part.data).map_err(|e| format!("its DXIL part does not parse: {e}"))?;
+    let part = c
+        .part(FourCC::DXIL)
+        .ok_or("a container without a DXIL part")?;
+    let program =
+        DxilProgram::parse(part.data).map_err(|e| format!("its DXIL part does not parse: {e}"))?;
     if program.kind != kind {
         return Err(format!("a {:?} program, named {stage}", program.kind));
     }
     if c.part(FourCC::RTS0).is_some() {
-        return Err("it has a root signature of its own (RTS0); the host's is made from the translation".to_owned());
+        return Err(
+            "it has a root signature of its own (RTS0); the host's is made from the translation"
+                .to_owned(),
+        );
     }
     let bindings = bindings(&c)?;
+    let ray_queries = requires_ray_queries(&bytes);
     let digest = larp_shader::emit::container_digest(&bytes);
     let digest_set = bytes[4..20] != digest;
     if digest_set {
@@ -555,6 +694,8 @@ fn load(path: &Path) -> Result<(ReplacementKey, File), String> {
         views: Vec::new(),
         heap: false,
         interface: None,
+        ray_queries,
+        no_rt: None,
     };
     Ok(((hash, stage), file))
 }
@@ -705,12 +846,31 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
     Ok(with)
 }
 
+/// Only the host's RT resources are removed. Address-emulated title memory
+/// (`SLOT_MEMORY`, `SLOT_FAULTS`, `USER_MEMORY_BASE`) remains available: a pass
+/// may still read ordinary data by address after its ray query is removed.
+fn strip_rt_bindings(host: &mut HostShader) {
+    host.user_data.retain(|u| {
+        !matches!(u.root, RootType::Other(k) if (USER_RTAS..USER_RTAS + u32::from(RTAS_VIEWS)).contains(&k))
+    });
+    host.root_srvs.retain(|&slot| !is_rtas_slot(slot));
+    host.root_uavs
+        .retain(|&slot| !crate::rt::is_positions_slot(slot) && slot != SLOT_RT_COUNTS);
+}
+
 /// Puts the replacement for program `hash` of `stage`, if the folder has a
 /// usable one, in place of `host`'s code, with the structure views it
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let file = file(hash, stage)?;
-    let with = match with_views(host, &file.views) {
+    let no_rt = uses_no_rt(hash, stage);
+    let with = match if no_rt {
+        let mut with = host.clone();
+        strip_rt_bindings(&mut with);
+        Ok(with)
+    } else {
+        with_views(host, &file.views)
+    } {
         Ok(with) => with,
         Err(why) => {
             REFUSED.fetch_add(1, Relaxed);
@@ -774,6 +934,7 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         blake3 = %&blake3::hash(&file.bytes).to_hex()[..16],
         vkd3d_hash = format_args!("{:016x}", fnv1(&file.bytes)),
         digest = if file.digest_set { "set (the file's did not match)" } else { "kept" },
+        no_rt,
         structure_views = %views_text(&file.views),
         heap_structures = file.heap,
         positions = if reads_positions(file) { "read" } else { "not read" },
@@ -927,7 +1088,11 @@ pub fn heap_structures(hash: &str) -> bool {
 /// Programs replaced, files refused and files for programs that do not
 /// translate (and have no interface of their own), since the start.
 pub fn counts() -> [u64; 3] {
-    [REPLACED.load(Relaxed), REFUSED.load(Relaxed), UNTRANSLATED.load(Relaxed)]
+    [
+        REPLACED.load(Relaxed),
+        REFUSED.load(Relaxed),
+        UNTRANSLATED.load(Relaxed),
+    ]
 }
 
 /// The diagnostics report's line.
@@ -948,7 +1113,185 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReplacementHash, key, retired};
+    use super::*;
+
+    fn replacement(bytes: &[u8], ray_queries: bool) -> File {
+        File {
+            path: PathBuf::from("0000000000000001.compute.dxil"),
+            bytes: bytes.to_vec(),
+            digest_set: false,
+            bindings: Vec::new(),
+            views: Vec::new(),
+            heap: false,
+            interface: None,
+            ray_queries,
+            no_rt: None,
+        }
+    }
+
+    #[test]
+    fn gtx_uses_a_validated_sidecar_and_never_the_dxr_binary_when_it_is_missing() {
+        let mut rt = replacement(b"DXR shader", true);
+        assert!(selected(&rt, true).is_none());
+        rt.no_rt = Some(Box::new(replacement(b"no-RT shader", false)));
+        assert_eq!(selected(&rt, false).unwrap().bytes, b"DXR shader");
+        assert_eq!(selected(&rt, true).unwrap().bytes, b"no-RT shader");
+        let raster = replacement(b"raster shader", false);
+        assert_eq!(selected(&raster, true).unwrap().bytes, b"raster shader");
+    }
+
+    #[test]
+    #[ignore = "requires compiled DXC outputs in target/shader-replace from a native Windows build"]
+    fn compiled_gtx_sidecars_cover_all_ray_query_replacements() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
+        let files = read(&dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display()));
+        let variants_dir = dir.join("no-rt");
+        let variants: Vec<_> = std::fs::read_dir(&variants_dir)
+            .unwrap_or_else(|why| panic!("{}: {why}", variants_dir.display()))
+            .map(|entry| entry.expect("read compiled no-RT directory entry").path())
+            .filter(|path| path.is_file() && path.extension().is_some_and(|e| e == "dxil"))
+            .collect();
+        assert!(
+            variants.len() >= 64,
+            "expected at least 64 compiled no-RT replacements in {}, found {}; run a full native build first",
+            variants_dir.display(), variants.len()
+        );
+        for path in variants {
+            let (key, variant) = load(&path)
+                .unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+            assert!(files.contains_key(&key), "{}: no usable base replacement", path.display());
+            assert!(!variant.ray_queries, "{}: no-RT sidecar requires DXR", path.display());
+        }
+        // DXC can optimize an unused query/resource out of a guarded source.
+        // Count compiled sidecars independently from emitted DXR requirements.
+        let ray_query_files: Vec<_> = files.iter().filter(|(_, file)| file.ray_queries).collect();
+        assert!(!ray_query_files.is_empty(), "compiled base shaders contain no ray-query replacements");
+        for ((hash, stage), file) in ray_query_files {
+            // `read` attaches only sidecars that passed container validation
+            // and contain neither DXR requirements nor host RT-buffer bindings.
+            let variant = file.no_rt.as_ref().unwrap_or_else(|| {
+                panic!("{hash}.{stage}: compiled no-RT sidecar is missing or rejected")
+            });
+            assert!(!variant.ray_queries, "{hash}.{stage}: no-RT sidecar requires DXR");
+            assert!(variant.views.is_empty() && !variant.heap,
+                "{hash}.{stage}: no-RT sidecar inherited acceleration-structure declarations");
+        }
+    }
+
+    #[test]
+    fn no_rt_identity_tracks_the_selected_bytes_without_invalidating_unchanged_rtx_bytes() {
+        let mut files = HashMap::new();
+        let mut rt = replacement(b"DXR shader", true);
+        rt.no_rt = Some(Box::new(replacement(b"first no-RT shader", false)));
+        let key = (ReplacementHash(1), "compute");
+        files.insert(key, rt);
+        let rtx = identity_for(Some(&files), false);
+        let gtx = identity_for(Some(&files), true);
+        assert_ne!(rtx, gtx);
+        files.get_mut(&key).unwrap().no_rt.as_mut().unwrap().bytes =
+            b"changed no-RT shader".to_vec();
+        assert_eq!(rtx, identity_for(Some(&files), false));
+        assert_ne!(gtx, identity_for(Some(&files), true));
+        files.get_mut(&key).unwrap().no_rt = None;
+        assert_ne!(gtx, identity_for(Some(&files), true));
+    }
+
+    #[test]
+    fn no_rt_removes_host_structures_but_preserves_ordinary_address_emulation() {
+        use larp_shader::emit::{SLOT_FAULTS, SLOT_MEMORY, USER_MEMORY_BASE};
+
+        let mut host = HostShader {
+            stage: HwStage::Cs,
+            dxil: Vec::new(),
+            user_data: vec![
+                UserData {
+                    index: 0,
+                    slot: 0,
+                    root: RootType::Table,
+                    dword: 0,
+                },
+                UserData {
+                    index: 1,
+                    slot: 1,
+                    root: RootType::Other(USER_RTAS),
+                    dword: 8,
+                },
+                UserData {
+                    index: 2,
+                    slot: 1,
+                    root: RootType::Other(USER_RTAS + 2),
+                    dword: 32,
+                },
+                UserData {
+                    index: 3,
+                    slot: 0,
+                    root: RootType::Other(USER_GROUP_BASE),
+                    dword: 0,
+                },
+                UserData {
+                    index: 4,
+                    slot: 0,
+                    root: RootType::Other(USER_MEMORY_BASE),
+                    dword: 0,
+                },
+            ],
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: vec![2],
+            root_srvs: vec![SLOT_TABLES, SLOT_RTAS, SLOT_RTAS + 1, SLOT_MEMORY],
+            root_uavs: vec![
+                3,
+                crate::rt::SLOT_INSTANCES,
+                crate::rt::SLOT_POOL,
+                SLOT_RT_COUNTS,
+                SLOT_FAULTS,
+            ],
+            root_indexed_views: Vec::new(),
+            half_views: Vec::new(),
+            half_accesses: 0,
+            lds_meetings: [0; 2],
+            constant_reads: Vec::new(),
+            slot_views: Vec::new(),
+        };
+        strip_rt_bindings(&mut host);
+        assert_eq!(host.root_cbvs, [2]);
+        assert_eq!(host.root_srvs, [SLOT_TABLES, SLOT_MEMORY]);
+        assert_eq!(host.root_uavs, [3, SLOT_FAULTS]);
+        let kinds: Vec<_> = host.user_data.iter().map(|u| u.root).collect();
+        assert_eq!(
+            kinds,
+            [
+                RootType::Table,
+                RootType::Other(USER_GROUP_BASE),
+                RootType::Other(USER_MEMORY_BASE)
+            ]
+        );
+        assert_eq!(
+            host.user_data[2].index, 4,
+            "constant indices must not shift after cleanup"
+        );
+    }
+
+    #[test]
+    fn inline_query_feature_is_detected_without_an_rtas_register() {
+        // A minimal valid DXBC container with one SFI0 part. Heap-indexed
+        // acceleration structures need not appear as a root SRV in PSV0.
+        let mut dxil = vec![0u8; 52];
+        dxil[..4].copy_from_slice(b"DXBC");
+        dxil[20..24].copy_from_slice(&1u32.to_le_bytes());
+        dxil[24..28].copy_from_slice(&52u32.to_le_bytes());
+        dxil[28..32].copy_from_slice(&1u32.to_le_bytes());
+        dxil[32..36].copy_from_slice(&36u32.to_le_bytes());
+        dxil[36..40].copy_from_slice(b"SFI0");
+        dxil[40..44].copy_from_slice(&8u32.to_le_bytes());
+        dxil[44..52].copy_from_slice(&0x10_0000u64.to_le_bytes());
+        assert!(requires_ray_queries(&dxil));
+        dxil[44..52].copy_from_slice(&0x4000u64.to_le_bytes());
+        assert!(
+            !requires_ray_queries(&dxil),
+            "wave operations do not require DXR"
+        );
+    }
 
     #[test]
     fn retired_replacements_match_whole_names_only() {

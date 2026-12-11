@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 3592426e3e9142d8, compute: Primary_GatherVBuffer_WithFar.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -207,11 +208,23 @@ cbuffer _58_60 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 32; sites 1, 4, 5).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _48 : register(t248, space1);
+#else
+static const uint _48 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 16; sites 2, 3, 6, 8).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _49 : register(t249, space1);
+#else
+static const uint _49 = 0u;
+#endif
 // The host top level of structure view 2 (table at root parameter 1, dword 48; site 7).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _54 : register(t250, space1);
+#else
+static const uint _54 = 0u;
+#endif
 SamplerState _63 : register(s0, space0);
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
@@ -232,14 +245,46 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _67[512];
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1133;
+#else
+static LarpNoRtQuery _1133 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1274;
+#else
+static LarpNoRtQuery _1274 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1919;
+#else
+static LarpNoRtQuery _1919 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _2350;
+#else
+static LarpNoRtQuery _2350 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _2986;
+#else
+static LarpNoRtQuery _2986 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _3510;
+#else
+static LarpNoRtQuery _3510 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _3647;
+#else
+static LarpNoRtQuery _3647 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _6502;
+#else
+static LarpNoRtQuery _6502 = { 0u };
+#endif
 
 uint spvTextureSize(Texture1D<float4> Tex, uint Level, out uint Param)
 {

@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // be1e7049f0bd75d0, compute: DeferredGather_Shared (wave64, 64-bit node test; one query site, no candidate body).
 // Its console code is c44697c4f620d86e's (DeferredGather_Mixed) word for word but for the first six words, the
 // program's header; so is its translation: this file is that program's replacement under this name, and
@@ -71,8 +72,16 @@ RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDes
 Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
 // The host top level of structure view 0 (table at root parameter 1, dword 8: console table +0x20; site 1).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure _scene0 : register(t248, space1);
+#else
+static const uint _scene0 = 0u;
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q1;
+#else
+static LarpNoRtQuery _q1 = { 0u };
+#endif
 // The committed hit's fields the code after site 1 reads (set on a hit only; read only then).
 static uint _geometry1;
 static uint _instance1;

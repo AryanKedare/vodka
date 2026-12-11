@@ -31,6 +31,7 @@ import {
   type SegmentedOption,
 } from './controls'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from './i18n'
+import { gtx16Preset, hasGtx6GbPreset, supportsDlss } from './gpu-profile'
 import {
   applyThemeToDocument,
   buildThemeForPreset,
@@ -249,6 +250,21 @@ function isNvidiaGpu(): boolean {
   return !hardware?.gpu || /nvidia|geforce|rtx|gtx/i.test(hardware.gpu)
 }
 
+function isDlssGpu(): boolean {
+  return supportsDlss(hardware?.gpu)
+}
+
+function isGtxPresetGpu(): boolean {
+  return hasGtx6GbPreset(hardware?.gpu, hardware?.vramBytes)
+}
+
+function gpuOptions(key: string): SegmentedOption[] {
+  return segmentedTitleControls[key].map(opt =>
+    !isDlssGpu() && opt.value === 'dlss'
+      ? { ...opt, disabled: true, title: 'DLSS requires an NVIDIA RTX GPU.' } : opt,
+  )
+}
+
 function isIntelGpu(): boolean {
   return Boolean(hardware?.gpu && /\bintel\b|\barc\b/i.test(hardware.gpu))
 }
@@ -323,6 +339,10 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const fg = settingValue('frame_generation')
   const fgOff = fg === 'default' || fg === 'off'
   const gen = settingValue('frame_generator')
+
+  if (!isDlssGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'useMfgUnlocker'].includes(key)) {
+    return { disabled: true, offHint: 'DLSS features require an NVIDIA RTX GPU. Use FSR on GTX.' }
+  }
 
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
     if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
@@ -1081,7 +1101,7 @@ function renderFirstRunSetup(): string {
 }
 
 function renderMfgBannerOnPlay(): string {
-  if (!isNvidiaGpu()) return ''
+  if (!isDlssGpu()) return ''
   const stack = dlssFgStackState()
   const fgVal = settingValue('frame_generation')
   const fgActive = fgVal !== 'default' && fgVal !== 'off'
@@ -1196,7 +1216,7 @@ function renderQuickGraphicsInner(): string {
       ${row(
         t('Upscaler'),
         t('Draws at a lower resolution and upscales the picture.'),
-        renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
+        renderSegmentedHtml('setting', 'upscaler', up, gpuOptions('upscaler')) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
       ${row(
@@ -1207,7 +1227,7 @@ function renderQuickGraphicsInner(): string {
             ? 'AMD FSR inserts 1 generated frame (2×) on any GPU.'
             : 'Inserts generated frames between rendered ones.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
-          renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
+          renderSegmentedHtml('setting', 'frame_generator', gen, gpuOptions('frame_generator'), fgOff),
       )}
       ${row(
         'FPS cap',
@@ -1346,7 +1366,8 @@ function renderTitleSettingRow(def: Definition): string {
         <span class="slider-readout ${sl.isDefault ? 'is-default' : ''}" id="slider-readout-${esc(def.key)}">${esc(sl.text)}</span>
       </div>`
   } else if (!isRes && segmentedTitleControls[def.key]) {
-    const segOptions = def.key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[def.key]
+    const segOptions = def.key === 'frame_generation' ? frameGenerationOptions()
+      : gpuOptions(def.key)
     controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
   } else if (!isRes && isBinarySwitchDef(def)) {
     controlHtml = renderSegmentedHtml(
@@ -1545,8 +1566,18 @@ function renderFieldByKey(key: string): string {
 }
 
 function renderUpscalingCallout(): string {
-  const nvidia = isNvidiaGpu()
+  const nvidia = isDlssGpu()
   const stack = dlssFgStackState()
+
+  if (isGtxPresetGpu()) {
+    return `<div class="callout" role="note"><div class="callout-body">
+      <span class="callout-icon">${icons.info}</span><p class="callout-text">
+      <strong>GTX 16-series:</strong> Start with Series S, 720p, FSR Quality and reduced textures.
+      Hardware ray tracing is unavailable; lighting, reflections and shadows use an approximate fallback.
+      Frame generation starts off. Install the FSR runtime in Runtimes.</p></div>
+      <div class="callout-actions"><button type="button" class="btn sm primary"
+      data-action="apply-best-preset">Apply GTX 6 GB / 16 GB Setup</button></div></div>`
+  }
 
   if (!nvidia) {
     return `
@@ -3201,7 +3232,11 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
 }
 
 function applyBestPreset(): void {
-  const nvidia = isNvidiaGpu()
+  if (isGtxPresetGpu()) {
+    void applyGtxPreset().catch(error => setNotice(error, true))
+    return
+  }
+  const nvidia = isDlssGpu()
   if (nvidia) {
     config.launch.useMfgUnlocker = true
     void saveConfig('MFG-Unlocker: On').catch(() => undefined)
@@ -3227,6 +3262,16 @@ function applyBestPreset(): void {
     values.frame_generator = 'fsr'
     void flushSettingWrites('FSR Quality + FSR FG 2×')
   }
+  refreshSettingsViewPreservingFocus()
+}
+
+async function applyGtxPreset(): Promise<void> {
+  const preset = gtx16Preset()
+  Object.assign(config.launch, preset.launch)
+  await saveConfig('GTX 6 GB / 16 GB setup')
+  Object.assign(pendingSettingWrites, preset.settings)
+  Object.assign(values, preset.settings)
+  await flushSettingWrites('GTX: FSR Quality, 30 FPS cap, frame generation off')
   refreshSettingsViewPreservingFocus()
 }
 
@@ -3361,6 +3406,7 @@ async function applySetupFix(id: string): Promise<boolean> {
   if (tab === 'Setup') renderPane()
   try {
     if (id === 'preset') {
+      if (isGtxPresetGpu()) await applyGtxPreset()
       const preset = recommendedPreset()
       if (preset) {
         if (config.launch.console !== preset.console) {

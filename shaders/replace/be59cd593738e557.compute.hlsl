@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // be59cd593738e557, compute: PPR_Raytrace.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -138,9 +139,17 @@ cbuffer _40_42 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 0; sites 1, 3).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _35 : register(t248, space1);
+#else
+static const uint _35 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 8; site 2).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _36 : register(t249, space1);
+#else
+static const uint _36 = 0u;
+#endif
 SamplerState _45 : register(s0, space0);
 SamplerState _46 : register(s1, space0);
 
@@ -159,9 +168,21 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _50[512];
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1538;
+#else
+static LarpNoRtQuery _1538 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1868;
+#else
+static LarpNoRtQuery _1868 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1956;
+#else
+static LarpNoRtQuery _1956 = { 0u };
+#endif
 
 void comp_main()
 {

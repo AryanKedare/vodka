@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 17829ac71aab4e8d, compute: CS_RTDistantShadowTraceTemporalUpsample4X32_Tiled. For one pixel of
 // each 2 x 2 of a tile, a ray from the pixel's position, moved off the surface and 4096 back along
 // a uniform direction L, traced along L through one structure and, where it has no hit there,
@@ -53,8 +54,16 @@ RWBuffer<float4> heap_rwbuf(uint i) { RWBuffer<float4> r = ResourceDescriptorHea
 RWTexture2D<float4> heap_rwtex2d(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 // The host top levels of structure views 0 and 1 (17829ac71aab4e8d.compute.views: table slot 1
 // +0x60, site 1; table slot 1 +0x20, site 2).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene1 : register(t249, space1);
+#else
+static const uint scene1 = 0u;
+#endif
 
 // The bytes (0, 4, 8 or 12) by which the raw view at each host view heap slot begins before the
 // console's view (larp_shader::emit::SLOT_SHIFTS, t253 space1): added to every byte offset through a
@@ -472,7 +481,11 @@ void comp_main()
                         if (_1159 && (0.0f <= _1082) && (_1082 < _1167) && !any(isnan(rq1_origin)) && !any(isnan(rq1_direction)))
                         {
                             uint rq1_count = 0u;
+#ifndef LARP_NO_RT
                             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq1;
+#else
+                            LarpNoRtQuery rq1 = { 0u };
+#endif
                             RayDesc rq1_ray = { rq1_origin, _1082, rq1_direction, _1167 };
                             rq1.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xA0u, rq1_ray);
                             while (rq1.Proceed())
@@ -685,7 +698,11 @@ void comp_main()
                                 if ((0.0f <= _1153) && (_1153 < _4636) && !any(isnan(rq2_origin)) && !any(isnan(rq2_direction)))
                                 {
                                     uint rq2_count = 0u;
+#ifndef LARP_NO_RT
                                     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq2;
+#else
+                                    LarpNoRtQuery rq2 = { 0u };
+#endif
                                     RayDesc rq2_ray = { rq2_origin, _1153, rq2_direction, _4636 };
                                     rq2.TraceRayInline(scene1, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xA0u, rq2_ray);
                                     while (rq2.Proceed())

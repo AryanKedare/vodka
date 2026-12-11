@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 3d121c93c7f9a057, compute: GatherAlphaVBuffer.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -100,7 +101,11 @@ cbuffer _56_58 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 24; sites 1, 2).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _48 : register(t248, space1);
+#else
+static const uint _48 = 0u;
+#endif
 SamplerState _61 : register(s0, space0);
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
@@ -121,8 +126,16 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _65[512];
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _736;
+#else
+static LarpNoRtQuery _736 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _2265;
+#else
+static LarpNoRtQuery _2265 = { 0u };
+#endif
 
 uint spvTextureSize(Texture1D<float4> Tex, uint Level, out uint Param)
 {
