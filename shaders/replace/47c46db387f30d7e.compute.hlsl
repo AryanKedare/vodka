@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 
 // 47c46db387f30d7e, compute: DeferredGather_Shared_Wave32. Per pixel one ray from the pixel's position, moved 1e-4
 // along the direction, along a direction decoded from the pixel's octahedral word; its closest hit (instance index,
@@ -70,7 +71,11 @@ cbuffer _44_46 : register(b0, space0)
 
 
 // The host top level of structure view 0 (the table at root parameter 1, dword 8; site 1).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
 
 
 ByteAddressBuffer heap_ByteAddressBuffer(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
@@ -568,7 +573,11 @@ void comp_main()
                                 if ((0.0f <= site1_tmax) && !any(isnan(site1_origin)) && !any(isnan(site1_direction)))
                                 {
                                     RayDesc site1_ray = {site1_origin, 0.0f, site1_direction, site1_tmax};
+#ifndef LARP_NO_RT
                                     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> site1_q;
+#else
+                                    LarpNoRtQuery site1_q = { 0u };
+#endif
                                     site1_q.TraceRayInline(scene0, 17u, 192u, site1_ray);
                                     while (site1_q.Proceed())
                                     {

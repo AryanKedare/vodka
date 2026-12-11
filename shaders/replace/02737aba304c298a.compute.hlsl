@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 
 // 02737aba304c298a, compute: ComputeClosestDepth. Per thread eight rays from a record's position (or a point
 // offset along its frame) along directions spread around its normal; the thread stores the largest t of the rays
@@ -59,7 +60,11 @@ cbuffer _40_42 : register(b0, space0)
 
 
 // The host top level of structure view 0 (the table at root parameter 1, dword 0; site 1).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
 
 
 Buffer<float4> heap_Buffer_float4(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -345,7 +350,11 @@ void comp_main()
             if ((_687 <= site1_tmax) && !any(isnan(site1_origin)) && !any(isnan(site1_direction)))
             {
                 RayDesc site1_ray = {site1_origin, _687, site1_direction, site1_tmax};
+#ifndef LARP_NO_RT
                 RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> site1_q;
+#else
+                LarpNoRtQuery site1_q = { 0u };
+#endif
                 site1_q.TraceRayInline(scene0, 128u, 213u, site1_ray);
                 while (site1_q.Proceed())
                 {

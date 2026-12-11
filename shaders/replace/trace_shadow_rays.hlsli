@@ -611,7 +611,9 @@ ShadowRaysHit shadow_rays_miss(float tmax)
 //   let one go on that the console would have ended.
 // - The LDS stack and the walk's registers are gone with the walk.
 // - `kind` and `bound`: the hit kind the walk is entered with and the matched path's bound (shadow_rays_body_at).
-ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3 origin, float tmin, float3 direction,
+#include "no_rt_stub.hlsli"
+
+ShadowRaysHit shadow_rays_trace_at(LARP_RTAS_TYPE scene, float3 origin, float tmin, float3 direction,
                                    float tmax, ShadowRaysPass p, SamplerState s0, uint kind, float bound)
 {
     ShadowRaysHit h = shadow_rays_miss(tmax);
@@ -620,7 +622,11 @@ ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3
     {
         return h;
     }
+#ifndef LARP_NO_RT
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;
+#else
+    LarpNoRtQuery q = { 0u };
+#endif
     RayDesc ray = { origin, t0, direction, tmax };
     q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xD5u, ray);
     while (q.Proceed())
@@ -666,7 +672,7 @@ ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3
 }
 
 // A walk entered with hit kind 0 (the four programs above).
-ShadowRaysHit shadow_rays_trace(RaytracingAccelerationStructure scene, float3 origin, float tmin, float3 direction,
+ShadowRaysHit shadow_rays_trace(LARP_RTAS_TYPE scene, float3 origin, float tmin, float3 direction,
                                 float tmax, ShadowRaysPass p, SamplerState s0)
 {
     return shadow_rays_trace_at(scene, origin, tmin, direction, tmax, p, s0, 0u, 0.0f);

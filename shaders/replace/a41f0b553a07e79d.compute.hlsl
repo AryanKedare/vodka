@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // a41f0b553a07e79d, compute: RTShadowTrace32TemporalHQ_OneOver2RPP_TiledFarOnly.
 //
 // The layer's translation of the console program, its walks left in, turned into HLSL
@@ -106,7 +107,11 @@ SamplerState _67 : register(s2, space0);
 SamplerState _68 : register(s3, space0);
 
 // The host top levels of the structure views (a41f0b553a07e79d.compute.views).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1); // table at root parameter 1, dword 8 (+0x20): sites 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+#else
+static const uint scene0 = 0u;
+#endif
 // The committed hit's fields the code after a site reads through the node pointers it leaves:
 // set at each commit, so that after a trace's last site they are those of the site that
 // committed last, as the console's shared committed registers are.
@@ -3939,7 +3944,11 @@ void comp_main()
                                     uint rq_count = 0u;
                                     if ((rq_tmin < rq_tmax) && !isnan(_3939) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                     {
+#ifndef LARP_NO_RT
                                         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                        LarpNoRtQuery rq = { 0u };
+#endif
                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                         rq.TraceRayInline(scene0, _3920, 0xA0u, rq_ray);
                                         while (rq.Proceed())
@@ -4974,7 +4983,11 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_8952) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
+#ifndef LARP_NO_RT
                                                 RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                LarpNoRtQuery rq = { 0u };
+#endif
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene0, _8883, 0xA0u, rq_ray);
                                                 while (rq.Proceed())
@@ -7564,7 +7577,11 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_16202) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
+#ifndef LARP_NO_RT
                                                     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                    LarpNoRtQuery rq = { 0u };
+#endif
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene0, _16181, 0xA0u, rq_ray);
                                                     while (rq.Proceed())
@@ -8719,7 +8736,11 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_21211) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
+#ifndef LARP_NO_RT
                                                             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                            LarpNoRtQuery rq = { 0u };
+#endif
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene0, _21190, 0xA0u, rq_ray);
                                                             while (rq.Proceed())
@@ -12321,7 +12342,11 @@ void comp_main()
                                     uint rq_count = 0u;
                                     if ((rq_tmin < rq_tmax) && !isnan(_30973) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                     {
+#ifndef LARP_NO_RT
                                         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                        LarpNoRtQuery rq = { 0u };
+#endif
                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                         rq.TraceRayInline(scene0, _30958, 0xA0u, rq_ray);
                                         while (rq.Proceed())
@@ -13359,7 +13384,11 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_35935) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
+#ifndef LARP_NO_RT
                                                 RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                LarpNoRtQuery rq = { 0u };
+#endif
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene0, _35866, 0xA0u, rq_ray);
                                                 while (rq.Proceed())
@@ -15935,7 +15964,11 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_43171) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
+#ifndef LARP_NO_RT
                                                     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                    LarpNoRtQuery rq = { 0u };
+#endif
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene0, _43150, 0xA0u, rq_ray);
                                                     while (rq.Proceed())
@@ -17090,7 +17123,11 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_48181) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
+#ifndef LARP_NO_RT
                                                             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                            LarpNoRtQuery rq = { 0u };
+#endif
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene0, _48160, 0xA0u, rq_ray);
                                                             while (rq.Proceed())
@@ -20686,7 +20723,11 @@ void comp_main()
                                 uint rq_count = 0u;
                                 if ((rq_tmin < rq_tmax) && !isnan(_57869) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                 {
+#ifndef LARP_NO_RT
                                     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                    LarpNoRtQuery rq = { 0u };
+#endif
                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                     rq.TraceRayInline(scene0, _57854, 0xA0u, rq_ray);
                                     while (rq.Proceed())
@@ -21742,7 +21783,11 @@ void comp_main()
                                         uint rq_count = 0u;
                                         if ((rq_tmin < rq_tmax) && !isnan(_62836) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                         {
+#ifndef LARP_NO_RT
                                             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                            LarpNoRtQuery rq = { 0u };
+#endif
                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                             rq.TraceRayInline(scene0, _62767, 0xA0u, rq_ray);
                                             while (rq.Proceed())
@@ -24309,7 +24354,11 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_70071) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
+#ifndef LARP_NO_RT
                                                 RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                LarpNoRtQuery rq = { 0u };
+#endif
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene0, _70050, 0xA0u, rq_ray);
                                                 while (rq.Proceed())
@@ -25493,7 +25542,11 @@ void comp_main()
                                                     uint rq_count = 0u;
                                                     if ((rq_tmin < rq_tmax) && !isnan(_75089) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                     {
+#ifndef LARP_NO_RT
                                                         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                                        LarpNoRtQuery rq = { 0u };
+#endif
                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                         rq.TraceRayInline(scene0, _75068, 0xA0u, rq_ray);
                                                         while (rq.Proceed())

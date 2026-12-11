@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // c44697c4f620d86e, compute: DeferredGather_Mixed (wave64, 64-bit node test; one query site, no candidate body).
 // Per pixel of an 8 x 8 tile one ray from the pixel's position, moved 1e-4 along the direction, along a
 // direction decoded from the pixel's octahedral word, t max a constant or a cascade lookup (10000 when
@@ -68,8 +69,16 @@ RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDes
 Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
 // The host top level of structure view 0 (table at root parameter 1, dword 8: console table +0x20; site 1).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure _scene0 : register(t248, space1);
+#else
+static const uint _scene0 = 0u;
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q1;
+#else
+static LarpNoRtQuery _q1 = { 0u };
+#endif
 // The committed hit's fields the code after site 1 reads (set on a hit only; read only then).
 static uint _geometry1;
 static uint _instance1;

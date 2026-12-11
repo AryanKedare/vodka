@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 4e816e1ef600ddcf, compute: TraceShadowRays_Fullres (wave64, 64-bit node test; one query site, no candidate
 // body). Per pixel of an 8 x 8 tile one shadow ray from the pixel's position toward the light of the tile's
 // record, t max the light distance less the record's margins, clipped to the light's box where the record has
@@ -71,8 +72,16 @@ RWTexture2D<float4> heap_RWTexture2D_float4(uint i) { RWTexture2D<float4> r = Re
 Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
 // The host top level of structure view 0 (table at root parameter 1, dword 24: console slot 1 +0x60; site 1).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure _scene0 : register(t248, space1);
+#else
+static const uint _scene0 = 0u;
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q1;
+#else
+static LarpNoRtQuery _q1 = { 0u };
+#endif
 
 // The translator's guard of a substituted site: no NaN among t min, t max, origin and direction, and
 // t min <= t max; a lane whose ray fails it misses.

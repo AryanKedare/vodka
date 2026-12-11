@@ -13,6 +13,25 @@ names another. The mechanism, the folder's lookup and what it checks: `crates/la
   `main`).
 - Nothing derived from the title's files goes in this folder beyond what the HLSL itself states.
 
+## GPUs without inline ray queries
+
+The build also compiles the 64 ray-query replacements into `target/shader-replace/no-rt/` with
+`LARP_NO_RT=1`. Keep this subfolder when packaging the executable. A GPU below DXR Tier 1.1 selects
+these variants automatically after the D3D12 device is initialized; RTX devices keep the existing
+replacements. Offline translation alone does not create a device to choose a variant.
+
+This path adapts the all-miss stubs from [makcometp/Larp-GTX](https://github.com/makcometp/Larp-GTX),
+GPL-3.0-or-later. **It is an approximation: every traced ray misses.** Existing raster and screen-space
+work around the queries still runs and writes the pass's outputs. Ray-traced shadows, occlusion,
+reflections and indirect lighting can be missing or inaccurate. This does not provide software ray
+tracing or establish a particular frame rate.
+
+No-RT variants are checked for DXR feature flags, acceleration-structure resources and host RT-buffer
+bindings before use. Their RT root bindings are removed, while ordinary title-memory addressing is
+preserved. A pass with no usable no-RT replacement is diagnosed and skipped before creating an
+unsupported D3D12 pipeline. Its output may consequently be incomplete. The warm manifest hashes the
+chosen variant and capability mode so a GTX run cannot reuse an RTX-only entry.
+
 ## The one rule: you replace the code, not the interface
 
 The translation of the program still runs, and the host builds its root signature, fills its user data and

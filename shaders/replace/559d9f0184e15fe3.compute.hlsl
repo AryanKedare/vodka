@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 559d9f0184e15fe3, compute: CS_TraceShadowRays_Checkerboard, one shadow ray per pixel of each
 // checkerboard pair of an 8 x 8 tile, toward a jittered point of the tile's light.
 //
@@ -24,7 +25,11 @@ struct BindlessCBV_1_1_1
 
 ByteAddressBuffer _47 : register(t252, space1);
 // The host top level of structure view 0 (559d9f0184e15fe3.compute.views: table slot 1 +0x60).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene : register(t248, space1);
+#else
+static const uint scene = 0u;
+#endif
 
 Buffer<float4> heap_buf(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
 // A table's constant view, by its dword of the table's list (t252): with the top bit set its constants lie in
@@ -1823,7 +1828,11 @@ void comp_main()
                 float rq_t = 0.0f;
                 if ((0.0f < rq_tmax) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                 {
+#ifndef LARP_NO_RT
                     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                    LarpNoRtQuery rq = { 0u };
+#endif
                     RayDesc rq_ray = { rq_origin, 0.0f, rq_direction, rq_tmax };
                     rq.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xC0u, rq_ray);
                     while (rq.Proceed())

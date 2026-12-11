@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 07c93bfb77fecebb (CS_TraceShadowRays_Full): the program with its two walks of the light's structure replaced by
 // host ray queries.
 //
@@ -28,7 +29,11 @@
 static uint _15973;
 
 ByteAddressBuffer _54 : register(t252, space1);
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1); // structure view 0 (.views): the pass's fixed view
+#else
+static const uint scene0 = 0u;
+#endif
 ByteAddressBuffer _62 : register(t255, space1);
 cbuffer _69_71 : register(b0, space0)
 {
@@ -2936,7 +2941,11 @@ void comp_main()
                         ShadowRaysHit _rhH = shadow_rays_miss(asfloat(_2934));
                         if (shows_structure(_rsH))
                         {
+#ifndef LARP_NO_RT
                             RaytracingAccelerationStructure _rsS = ResourceDescriptorHeap[_rsH];
+#else
+                            uint _rsS = 0u;
+#endif
                             _rhH = shadow_rays_trace(_rsS, float3(asfloat(_2878), asfloat(_2879), asfloat(_2880)), _2912, float3(asfloat(_2768), asfloat(_2770), asfloat(_2772)), asfloat(_2934), _rpH, _74);
                         }
                         uint _3010 = asuint(_rhH.t); // t, else t max

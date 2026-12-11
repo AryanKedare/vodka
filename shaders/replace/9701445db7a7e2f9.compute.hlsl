@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 9701445db7a7e2f9, compute: RTShadowTrace32TemporalHQ_OneOver4RPPFarOnly.
 //
 // The layer's translation of the console program, its walks left in, turned into HLSL
@@ -96,7 +97,11 @@ SamplerState _63 : register(s2, space0);
 SamplerState _64 : register(s3, space0);
 
 // The host top levels of the structure views (9701445db7a7e2f9.compute.views).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1); // table at root parameter 1, dword 8 (+0x20): sites 0, 1
+#else
+static const uint scene0 = 0u;
+#endif
 // The committed hit's fields the code after a site reads through the node pointers it leaves:
 // set at each commit, so that after a trace's last site they are those of the site that
 // committed last, as the console's shared committed registers are.
@@ -2363,7 +2368,11 @@ void comp_main()
                             uint rq_count = 0u;
                             if ((rq_tmin < rq_tmax) && !isnan(_3765) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                             {
+#ifndef LARP_NO_RT
                                 RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                LarpNoRtQuery rq = { 0u };
+#endif
                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                 rq.TraceRayInline(scene0, _3729, 0xA0u, rq_ray);
                                 while (rq.Proceed())
@@ -6490,7 +6499,11 @@ void comp_main()
                             uint rq_count = 0u;
                             if ((rq_tmin < rq_tmax) && !isnan(_15364) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                             {
+#ifndef LARP_NO_RT
                                 RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                LarpNoRtQuery rq = { 0u };
+#endif
                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                 rq.TraceRayInline(scene0, _15329, 0xA0u, rq_ray);
                                 while (rq.Proceed())

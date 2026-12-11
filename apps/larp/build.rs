@@ -7,8 +7,9 @@
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source or than any include (`*.hlsli`,
 //! `*.h` under `shaders/`); and a `.views` or `.interface` file beside a
-//! source is copied beside the output. A file that fails, or is misnamed,
-//! fails the build.
+//! source is copied beside the output. Sources with `LARP_NO_RT` also compile
+//! into `no-rt/` with that macro enabled for GPUs without inline ray queries.
+//! A file that fails, or is misnamed, fails the build.
 //!
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
@@ -42,18 +43,32 @@ fn main() {
 /// so it cannot ship an executable left over from an earlier build.
 fn build_id() {
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
-    let id = std::env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
-    println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
+    let id = std::env::var("VODKA_BUILD_ID")
+        .ok()
+        .filter(|v| !v.is_empty());
+    println!(
+        "cargo:rustc-env=VODKA_BUILD_ID={}",
+        id.as_deref().unwrap_or("dev")
+    );
 }
 
 /// A replacement's stage names and dxc's target profiles.
-const STAGES: [(&str, &str); 4] = [("compute", "cs_6_6"), ("pixel", "ps_6_6"), ("vertex", "vs_6_6"), ("mesh", "ms_6_6")];
+const STAGES: [(&str, &str); 4] = [
+    ("compute", "cs_6_6"),
+    ("pixel", "ps_6_6"),
+    ("vertex", "vs_6_6"),
+    ("mesh", "ms_6_6"),
+];
 
 /// The target profile of a file named `<16 hex>.<stage>` (without its
 /// extension); `None` for any other name.
 fn profile(name: &str) -> Option<&'static str> {
     let (hash, stage) = name.split_once('.')?;
-    if hash.len() != 16 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if hash.len() != 16
+        || !hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return None;
     }
     STAGES.iter().find(|(s, _)| *s == stage).map(|(_, p)| *p)
@@ -69,7 +84,10 @@ fn newest_include(dir: &Path, newest: &mut Option<SystemTime>) {
         let path = entry.path();
         if path.is_dir() {
             newest_include(&path, newest);
-        } else if matches!(path.extension().and_then(|e| e.to_str()), Some("hlsli" | "h")) {
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("hlsli" | "h")
+        ) {
             *newest = (*newest).max(modified(&path));
         }
     }
@@ -99,17 +117,40 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, no_rt: bool) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
-    let run = Command::new(dxc)
-        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect"])
+    let mut command = Command::new(dxc);
+    command.args([
+        "-nologo",
+        "-T",
+        profile,
+        "-E",
+        "main",
+        "-HV",
+        "2021",
+        "-O3",
+        "-Qstrip_reflect",
+    ]);
+    if no_rt {
+        command.arg("-DLARP_NO_RT=1");
+    }
+    let run = command
         .arg(from)
         .arg("-Fo")
         .arg(&part)
         .output()
-        .map_err(|e| format!("dxc ({}) did not start: {e}; name the compiler in DXC", dxc.display()))?;
+        .map_err(|e| {
+            format!(
+                "dxc ({}) did not start: {e}; name the compiler in DXC",
+                dxc.display()
+            )
+        })?;
     if !run.status.success() {
-        return Err(format!("{}:\n{}", from.display(), String::from_utf8_lossy(&run.stderr)));
+        return Err(format!(
+            "{}:\n{}",
+            from.display(),
+            String::from_utf8_lossy(&run.stderr)
+        ));
     }
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
@@ -133,16 +174,20 @@ fn replacements() {
     let mut compiler: Option<PathBuf> = None;
     let mut failed: Vec<String> = Vec::new();
     for path in &files {
-        let (Some(name), Some(kind)) =
-            (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
-        else {
+        let (Some(name), Some(kind)) = (
+            path.file_stem().and_then(|s| s.to_str()),
+            path.extension().and_then(|e| e.to_str()),
+        ) else {
             continue;
         };
         if !matches!(kind, "hlsl" | "views" | "interface") {
             continue;
         }
         let Some(profile) = profile(name) else {
-            failed.push(format!("{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.{kind}", path.display()));
+            failed.push(format!(
+                "{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.{kind}",
+                path.display()
+            ));
             continue;
         };
         let from = modified(path);
@@ -155,13 +200,30 @@ fn replacements() {
             }
             continue;
         }
-        let to = out.join(format!("{name}.dxil"));
-        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
-            continue;
-        }
-        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile) {
-            failed.push(e);
+        let source =
+            std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for no_rt in [false, true] {
+            if no_rt && !source.contains("LARP_NO_RT") {
+                continue;
+            }
+            let dir = if no_rt {
+                out.join("no-rt")
+            } else {
+                out.clone()
+            };
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            let to = dir.join(format!("{name}.dxil"));
+            if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+                continue;
+            }
+            if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile, no_rt) {
+                failed.push(e);
+            }
         }
     }
-    assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "replacement shaders:\n{}",
+        failed.join("\n")
+    );
 }

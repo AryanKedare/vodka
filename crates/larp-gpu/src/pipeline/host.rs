@@ -798,6 +798,10 @@ impl HostPipeline {
         // For the report when the host device is removed: what this thread
         // has on disk from here on.
         super::blobs::label(format!("{shaders:?}"));
+        // Choose a device before a stage's translation is retained in its
+        // OnceLock, otherwise the first compute PSO could keep the offline RTX
+        // choice even after discovering a non-DXR adapter.
+        let host = host()?;
         let find = |stage| shaders.iter().find(|s| s.stage == stage);
         let compute = match shaders {
             [cs] if cs.stage == "compute" => Some(cs),
@@ -836,7 +840,7 @@ impl HostPipeline {
             stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, false)));
             stages
         };
-        if mesh.is_some() && !host()?.mesh_shaders() {
+        if mesh.is_some() && !host.mesh_shaders() {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
         fn translation(s: &Shader, quad: bool, fallback: bool) -> Option<&Translated> {
@@ -856,7 +860,29 @@ impl HostPipeline {
         if compute.is_none() && g.is_none() {
             return refuse("graphics state not kept (plain description)", shaders);
         }
-        let host = host()?;
+        // Replacements are selected before this point. If a pass has no
+        // validated no-RT variant, do not ask a GTX driver to compile DXR or
+        // silently fall back to the original query after a replacement fails.
+        if crate::shader_replace::no_rt_mode()
+            && stages.iter().any(|&(s, _, q)| {
+                translation(s, q, fallback).is_some_and(|t| {
+                    t.host
+                        .root_srvs
+                        .iter()
+                        .any(|&slot| larp_shader::emit::sites::is_rtas_slot(slot))
+                        || t.host.root_uavs.iter().any(|&slot| {
+                            crate::rt::is_positions_slot(slot)
+                                || slot == larp_shader::emit::sites::SLOT_RT_COUNTS
+                        })
+                        || crate::shader_replace::requires_ray_queries(&t.host.dxil)
+                })
+            })
+        {
+            return refuse(
+                "DXR pass has no usable no-RT replacement; rebuild and include shader-replace/no-rt (pass skipped)",
+                shaders,
+            );
+        }
         let any_stage_stores = stages.iter().any(|&(s, _, quad)| translation(s, quad, fallback).is_none_or(|t| t.stores));
         // System root SRVs bound to the same GPU VA in every stage (the heap's
         // shifts/strides tables and the title-memory directory): when both
@@ -897,8 +923,15 @@ impl HostPipeline {
                 root_cbvs: Vec::new(),
                 root_srvs: Vec::new(),
                 root_uavs: Vec::new(),
-                walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
-                    && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
+                walks_listed: !(translated.replaced
+                    && !stage_fallback
+                    && crate::shader_replace::uses_no_rt(&shader.hash, shader.stage))
+                    && !t
+                        .root_srvs
+                        .iter()
+                        .any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
+                    && u64::from_str_radix(&shader.hash, 16)
+                        .is_ok_and(larp_shader::emit::sites::listed),
                 heap_structures: !stage_fallback && crate::shader_replace::heap_structures(&shader.hash),
                 quad,
                 fallback: stage_fallback,

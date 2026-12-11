@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 306e8053bb5c7b83, compute: ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning_WithFar.
 //
 // The layer's translation of the console program with its walks left in, turned into HLSL
@@ -95,17 +96,49 @@ cbuffer _44_46 : register(b0, space0)
 
 
 // The host top level of structure view 0 (306e8053bb5c7b83.compute.views: table at root parameter 1, dword 8; sites 1, 3).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 24; site 2).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene1 : register(t249, space1);
+#else
+static const uint scene1 = 0u;
+#endif
 // The host top level of structure view 2 (table at root parameter 1, dword 48; sites 4, 5).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene2 : register(t250, space1);
+#else
+static const uint scene2 = 0u;
+#endif
 // The queries of sites 1 to 5.
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q1;
+#else
+static LarpNoRtQuery _q1 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q2;
+#else
+static LarpNoRtQuery _q2 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q3;
+#else
+static LarpNoRtQuery _q3 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q4;
+#else
+static LarpNoRtQuery _q4 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _q5;
+#else
+static LarpNoRtQuery _q5 = { 0u };
+#endif
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
 Buffer<float4> heap_Buffer_float4(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }

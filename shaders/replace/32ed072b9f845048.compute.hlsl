@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 32ed072b9f845048, compute: LaserLightShadowRaytracing.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -42,7 +43,11 @@ cbuffer _36_38 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 8; site 1).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _32 : register(t248, space1);
+#else
+static const uint _32 = 0u;
+#endif
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
 Buffer<float4> heap_Buffer_float4(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -57,7 +62,11 @@ struct SPIRV_Cross_Input
     uint gl_LocalInvocationIndex : SV_GroupIndex;
 };
 
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _241;
+#else
+static LarpNoRtQuery _241 = { 0u };
+#endif
 
 uint spvPackHalf2x16(float2 value)
 {

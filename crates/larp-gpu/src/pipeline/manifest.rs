@@ -406,6 +406,8 @@ struct Parts {
     diagnostics: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
     replacements: [u8; 32],
+    /// Capability-selected shader mode, also when the environment is identical.
+    no_rt: bool,
     /// What the static samplers' places in a name are this run
     /// (`super::samplers::identity`): the list's, none, or this run's own.
     samplers: &'static [u8],
@@ -428,6 +430,7 @@ impl Parts {
         part(&self.translation);
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
+        part(&[u8::from(self.no_rt)]);
         part(self.samplers);
         for module in &self.modules {
             part(module);
@@ -457,6 +460,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         translation: translation_settings(),
         diagnostics: cfg!(feature = "diagnostics"),
         replacements: crate::shader_replace::identity(),
+        no_rt: crate::shader_replace::no_rt_mode(),
         // After the host is made: its device primes the samplers.
         samplers: super::samplers::identity(),
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
@@ -582,6 +586,7 @@ mod tests {
             translation: [2; 32],
             diagnostics: false,
             replacements: [3; 32],
+            no_rt: false,
             samplers: b"title places",
             modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
             env: vec![(b"LARP_X".to_vec(), b"1".to_vec())],
@@ -598,12 +603,13 @@ mod tests {
     #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
-        let flips: [(&str, Flip); 12] = [
+        let flips: [(&str, Flip); 13] = [
             ("dir", |p| p.dir.push(b'2')),
             ("exe", |p| p.exe[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
             ("diagnostics", |p| p.diagnostics = true),
             ("replacements", |p| p.replacements[5] ^= 1),
+            ("no-RT capability mode", |p| p.no_rt = true),
             ("samplers refused", |p| p.samplers = b"this run's places"),
             ("samplers unordered", |p| p.samplers = b"unordered"),
             ("d3d12", |p| p.modules[0].push(b'!')),

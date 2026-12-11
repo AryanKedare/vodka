@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // a74a0746279f960d, compute: IrradianceCache_GatherVBuffer.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -123,9 +124,17 @@ cbuffer _57_59 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 32; sites 1, 2).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _48 : register(t248, space1);
+#else
+static const uint _48 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 48; site 3).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _53 : register(t249, space1);
+#else
+static const uint _53 = 0u;
+#endif
 SamplerState _62 : register(s0, space0);
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
@@ -146,9 +155,21 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _66[512];
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1010;
+#else
+static LarpNoRtQuery _1010 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1611;
+#else
+static LarpNoRtQuery _1611 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _3611;
+#else
+static LarpNoRtQuery _3611 = { 0u };
+#endif
 
 uint spvTextureSize(Texture1D<float4> Tex, uint Level, out uint Param)
 {

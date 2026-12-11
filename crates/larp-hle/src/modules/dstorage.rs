@@ -7,8 +7,9 @@
 //! Submitted requests of every queue run on one pool of workers, as the
 //! console's hardware runs them: in parallel, started in queue order,
 //! queues served by weighted round robin over their priorities (about 10x
-//! per level, counted in bytes), with at most the staging buffer's worth of
-//! compressed source in flight. Each request reads its source (a file or
+//! per level, counted in bytes), with staging accounting for file-source
+//! buffers and simultaneous decode intermediates. One oversized request may
+//! run alone to make progress. Each request reads its source (a file or
 //! memory), inflates zlib data and/or unpacks BCPack data, and writes the
 //! destination, an address (a request whose destination is physical pages
 //! fails, [`execute`]). Completion is what stays
@@ -596,7 +597,8 @@ fn work(scheduler: &'static Scheduler) {
         drop(lanes);
         stats::started(job.queued);
         let result = execute(&job.request, job.into.as_ref());
-        // Release source staging budget before synchronous mip landing so another
+        // execute has dropped its source and intermediate buffers. Release their
+        // staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
         if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
             let mut lanes = scheduler.lock();
@@ -819,16 +821,31 @@ impl Lane {
     }
 }
 
-/// Staging bytes a request holds while it runs: what it buffers between
-/// the file and the destination. Raw reads go straight to their
-/// destination, memory sources need none (as on the console).
+/// Peak source/decode staging held by a request, excluding its destination
+/// and the decoded-result store's separately bounded queue. File reads,
+/// including raw reads, allocate a source buffer so writes to title memory
+/// fault through the GPU's guards. Memory sources borrow their input.
+/// Zlib followed by BCPack allocates the intermediate while the source is
+/// still alive (`unpacked_source`), even when that source is borrowed.
 fn staging_bytes(request: &Request) -> u64 {
-    let buffered = request.options & (ZLIB | BCPACK) != 0;
-    if buffered && request.options & MEMORY_SOURCE == 0 {
+    // execute refuses physical-page destinations and unknown options before
+    // it allocates any staging. Do not invent buffers for those forms.
+    if request.options & !(ZLIB | BCPACK | MEMORY_SOURCE) != 0 {
+        return 0;
+    }
+    let source = if request.options & MEMORY_SOURCE == 0 {
         u64::from(request.source_size)
     } else {
         0
-    }
+    };
+    let intermediate = if request.options & ZLIB != 0 && request.options & BCPACK != 0 {
+        u64::from(request.intermediate_size)
+    } else {
+        0
+    };
+    // Widen before addition: each size is a title-supplied u32, so their
+    // simultaneous allocation can exceed u32::MAX without wrapping.
+    source.saturating_add(intermediate)
 }
 
 /// Notifies `larp_gpu::mips` that an unrun read's transient mip buffer failed
@@ -899,7 +916,7 @@ struct Request {
     source: *const c_void,
     offset: u64,
     source_size: u32,
-    /// Compressed size between two decompression stages; unused here.
+    /// Compressed size between the zlib and BCPack decompression stages.
     intermediate_size: u32,
     /// Matched by cancellation; the title leaves it 0.
     tag: u64,
@@ -1585,14 +1602,97 @@ mod queue_tests {
         }
     }
 
-    fn push_read(lanes: &mut Lanes, id: u64, source_size: u32) {
+    #[test]
+    fn staging_counts_raw_file_bounces_and_simultaneous_decode_buffers() {
+        let source_size = 5 << 20;
+        let intermediate_size = 9 << 20;
+        for (options, expected) in [
+            (0, 5 << 20),
+            (MEMORY_SOURCE, 0),
+            (ZLIB, 5 << 20),
+            (ZLIB | MEMORY_SOURCE, 0),
+            (2, 5 << 20), // one BCPack format, without zlib
+            (2 | MEMORY_SOURCE, 0),
+            (ZLIB | 2, 14 << 20),
+            (ZLIB | 2 | MEMORY_SOURCE, 9 << 20),
+        ] {
+            let mut request = test_req(source_size, options);
+            request.intermediate_size = intermediate_size;
+            request.destination_size = 20 << 20;
+            assert_eq!(staging_bytes(&request), expected, "options {options:#x}");
+        }
+    }
+
+    #[test]
+    fn staging_widens_sizes_and_ignores_unsupported_or_unused_fields() {
+        let mut request = test_req(u32::MAX, ZLIB | 2);
+        request.intermediate_size = u32::MAX;
+        assert_eq!(staging_bytes(&request), u64::from(u32::MAX) * 2);
+
+        // A zero source still leaves a two-stage decoder's allocation to
+        // account for; an unused intermediate field must never affect raw
+        // or single-stage requests.
+        request.source_size = 0;
+        assert_eq!(staging_bytes(&request), u64::from(u32::MAX));
+        for options in [0, MEMORY_SOURCE, ZLIB, 2] {
+            request.options = options;
+            assert_eq!(staging_bytes(&request), 0, "options {options:#x}");
+        }
+
+        // Malformed/unsupported forms return before allocating in execute.
+        for options in [PAGE_DESTINATION, ZLIB | PAGE_DESTINATION, 1 << 63] {
+            request.options = options;
+            request.source_size = u32::MAX;
+            assert_eq!(staging_bytes(&request), 0, "options {options:#x}");
+        }
+    }
+
+    fn push_request(lanes: &mut Lanes, id: u64, request: Request) {
         lanes
             .lanes
             .get_mut(&id)
             .unwrap()
             .unsubmitted
-            .push(Command::Read(QueuedRequest::new(test_req(source_size, ZLIB)), None));
+            .push(Command::Read(QueuedRequest::new(request), None));
         lanes.submit(id);
+    }
+
+    fn push_read(lanes: &mut Lanes, id: u64, source_size: u32) {
+        push_request(lanes, id, test_req(source_size, ZLIB));
+    }
+
+    #[test]
+    fn raw_and_two_stage_reads_hold_staging_until_released() {
+        let mut lanes = test_lanes(16 << 20);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+
+        // Preserve progress for one oversized raw read, but never admit
+        // another allocation while that read still holds the budget.
+        push_request(&mut lanes, 1, test_req(20 << 20, 0));
+        push_request(&mut lanes, 1, test_req(4 << 20, 0));
+        let mut raw = lanes.start().expect("first oversized raw read starts alone");
+        assert_eq!(raw.staging, 20 << 20);
+        assert!(lanes.start().is_none());
+        lanes.release_staging(&mut raw);
+        let next = lanes.start().expect("next raw read starts after scratch is dropped");
+        assert_eq!(lanes.staged, 4 << 20);
+        // Early release before mip landing must not be subtracted twice.
+        lanes.finish(&raw, Ok(()));
+        assert_eq!(lanes.staged, 4 << 20);
+        lanes.finish(&next, Ok(()));
+        assert_eq!(lanes.staged, 0);
+
+        let mut request = test_req(4 << 20, ZLIB | 2);
+        request.intermediate_size = 12 << 20;
+        push_request(&mut lanes, 1, request);
+        push_request(&mut lanes, 1, test_req(1 << 20, 0));
+        let decode = lanes.start().expect("two-stage request fills the budget");
+        assert_eq!(decode.staging, 16 << 20);
+        assert!(lanes.start().is_none(), "intermediate allocation keeps later reads out");
+        lanes.finish(&decode, Ok(()));
+        let next = lanes.start().expect("scratch budget released on completion");
+        lanes.finish(&next, Ok(()));
+        assert_eq!(lanes.staged, 0);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 0fa0a1fcb90a8d21, compute: RaytraceVBuffer_ShaderBinning, the V-buffer of traced hits (32-bit node-test
 // form, no far structure).
 //
@@ -89,21 +90,41 @@ static const uint _138[1186] = { 1065353216u, 0u, 0u, 0u, 1065353216u, 0u, 0u, 0
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
 // The host top level of structure view 0 (table at root parameter 1, dword 24, console +0x60: sites 1, 2).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 48, console +0xC0: site 3).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene1 : register(t249, space1);
+#else
+static const uint scene1 = 0u;
+#endif
 // The layer's copies of its bottom levels' triangle positions (crates/larp-gpu/src/rt.rs, Range):
 // a copy is dword 0 the geometries G, dwords 1..G each geometry's first triangle, dword G + 1 the
 // triangles, then from byte 4 (G + 2) 36 bytes a triangle: its vertices' float3 in index order,
 // in the bottom level's space. Read only.
+#ifndef LARP_NO_RT
 RWByteAddressBuffer rt_pool : register(u254, space1);
+#else
+static LarpNoRtBuffer rt_pool = { 0u };
+#endif
 // The instance array of the top level at t248: per instance index, the pool offset of the copy of
 // its bottom level, or all ones. Read only.
+#ifndef LARP_NO_RT
 RWByteAddressBuffer rt_instances0 : register(u248, space1);
+#else
+static LarpNoRtBuffer rt_instances0 = { 0u };
+#endif
 // The counters: from byte RT_COUNTS_AT, block b (0 site 1, 1 site 2) at dword 3b lanes at its
 // position test, 3b + 1 lanes with positions, 3b + 2 normals of length 0; dword 12 lanes at the
 // facing test, 13 lanes passing it.
+#ifndef LARP_NO_RT
 RWByteAddressBuffer rt_counts : register(u252, space1);
+#else
+static LarpNoRtBuffer rt_counts = { 0u };
+#endif
 #define RT_NONE 4294967295u
 #define RT_COUNTS_AT 34000u
 // The pool address of triangle `primitive` of geometry `geometry` in the copy at `copy`, or
@@ -830,7 +851,11 @@ void comp_main()
                                     if ((0.0f < rq_tmax) && !any(isnan(rq_o)) && !any(isnan(rq_d)))
                                     {
                                         RayDesc rq_ray = { rq_o, 0.0f, rq_d, rq_tmax };
+#ifndef LARP_NO_RT
                                         RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                        LarpNoRtQuery rq = { 0u };
+#endif
                                         rq.TraceRayInline(scene0, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, _973, rq_ray);
                                         while (rq.Proceed())
                                         {
@@ -2531,7 +2556,11 @@ void comp_main()
                                     if ((0.0f < rq_tmax) && !any(isnan(rq_o)) && !any(isnan(rq_d)))
                                     {
                                         RayDesc rq_ray = { rq_o, 0.0f, rq_d, rq_tmax };
+#ifndef LARP_NO_RT
                                         RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                        LarpNoRtQuery rq = { 0u };
+#endif
                                         rq.TraceRayInline(scene0, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, _973, rq_ray);
                                         while (rq.Proceed())
                                         {
@@ -5306,7 +5335,11 @@ void comp_main()
                                         if ((0.0f < rq_tmax) && !any(isnan(rq_o)) && !any(isnan(rq_d)))
                                         {
                                             RayDesc rq_ray = { rq_o, 0.0f, rq_d, rq_tmax };
+#ifndef LARP_NO_RT
                                             RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+#else
+                                            LarpNoRtQuery rq = { 0u };
+#endif
                                             rq.TraceRayInline(scene1, RAY_FLAG_FORCE_NON_OPAQUE, 255u, rq_ray);
                                             while (rq.Proceed())
                                             {

@@ -354,6 +354,10 @@ fn check_gpu(facts: &Facts) -> Check {
     }
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
     match facts.vendor {
+        0x10de if facts.gpu.to_ascii_uppercase().contains("GTX 16") && (5.0..7.0).contains(&facts.vram_gb) => Check::new(
+            "gpu", title, Status::Info,
+            format!("{vram}. Experimental no-DXR rendering: use the GTX 6 GB / 16 GB preset in Settings > Upscaling. DLSS is unavailable; RT lighting, reflections and shadows are approximate."),
+        ),
         0x10de => Check::new("gpu", title, Status::Ok, vram),
         0x1002 => Check::new(
             "gpu",

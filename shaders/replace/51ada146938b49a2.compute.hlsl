@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // 51ada146938b49a2, compute: RaytraceShadows_Shared.
 //
 // The layer's translation of the console program with its query sites as host ray queries (the translator's
@@ -75,9 +76,17 @@ cbuffer _44_46 : register(b0, space0)
 };
 
 // The host top level of structure view 0 (table at root parameter 1, dword 32; site 1).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _39 : register(t248, space1);
+#else
+static const uint _39 = 0u;
+#endif
 // The host top level of structure view 1 (table at root parameter 1, dword 8; sites 2, 3).
+#ifndef LARP_NO_RT
 uniform RaytracingAccelerationStructure _40 : register(t249, space1);
+#else
+static const uint _40 = 0u;
+#endif
 
 // The views the code takes from the view heap by index, typed as the translation's handles.
 Buffer<float4> heap_Buffer_float4(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -93,9 +102,21 @@ struct SPIRV_Cross_Input
     uint gl_LocalInvocationIndex : SV_GroupIndex;
 };
 
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1212;
+#else
+static LarpNoRtQuery _1212 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1260;
+#else
+static LarpNoRtQuery _1260 = { 0u };
+#endif
+#ifndef LARP_NO_RT
 static RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> _1363;
+#else
+static LarpNoRtQuery _1363 = { 0u };
+#endif
 
 uint spvPackHalf2x16(float2 value)
 {

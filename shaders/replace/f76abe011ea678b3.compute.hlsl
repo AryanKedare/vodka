@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 // f76abe011ea678b3, compute: ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning.
 // The screen probes' rays through the scene's ray-tracing structure: one walk per probe ray whose candidate body is the
 // shader-binning record lookup (site 1), then two walks with a facing body (sites 2 and 3).
@@ -63,9 +64,17 @@ static uint _737;
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
 // The host top level of structure view 0 (the table at root parameter 1, +0x20: site 1).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
 // The host top level of structure view 1 (the table at root parameter 1, +0x80: sites 2 and 3).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene1 : register(t249, space1);
+#else
+static const uint scene1 = 0u;
+#endif
 cbuffer _44_46 : register(b0, space0)
 {
     float4 _46_m0[4] : packoffset(c0);
@@ -960,7 +969,11 @@ void comp_main()
                             if ((0.0f <= rq_tmax) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                             {
                                 RayDesc rq_ray = { rq_origin, 0.0f, rq_direction, rq_tmax };
+#ifndef LARP_NO_RT
                                 RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq1;
+#else
+                                LarpNoRtQuery rq1 = { 0u };
+#endif
                                 rq1.TraceRayInline(scene0, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 218u, rq_ray);
                                 uint rq1_passes = 0u;
                                 while (rq1.Proceed())
@@ -1866,7 +1879,11 @@ void comp_main()
                         if ((0.0f <= rq_tmax) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                         {
                             RayDesc rq_ray = { rq_origin, 0.0f, rq_direction, rq_tmax };
+#ifndef LARP_NO_RT
                             RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq2;
+#else
+                            LarpNoRtQuery rq2 = { 0u };
+#endif
                             rq2.TraceRayInline(scene1, RAY_FLAG_FORCE_NON_OPAQUE, 255u, rq_ray);
                             uint rq2_passes = 0u;
                             while (rq2.Proceed())
@@ -2261,7 +2278,11 @@ void comp_main()
                             if ((0.0f <= rq_tmax) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                             {
                                 RayDesc rq_ray = { rq_origin, 0.0f, rq_direction, rq_tmax };
+#ifndef LARP_NO_RT
                                 RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq3;
+#else
+                                LarpNoRtQuery rq3 = { 0u };
+#endif
                                 rq3.TraceRayInline(scene1, RAY_FLAG_FORCE_NON_OPAQUE, 255u, rq_ray);
                                 uint rq3_passes = 0u;
                                 while (rq3.Proceed())

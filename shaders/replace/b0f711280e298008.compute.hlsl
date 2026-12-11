@@ -1,3 +1,4 @@
+#include "no_rt_stub.hlsli"
 
 // b0f711280e298008, compute: RTDistantLODLightShadow. Per thread a shadow ray from the pixel towards a light over
 // a segment: site 1 against the first structure, site 2 against the second on the lanes site 1 left without a hit;
@@ -87,9 +88,17 @@ cbuffer _48_50 : register(b0, space0)
 
 
 // The host top level of structure view 0 (the table at root parameter 1, dword 16; sites 1 and 3).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene0 : register(t248, space1);
+#else
+static const uint scene0 = 0u;
+#endif
 // The host top level of structure view 1 (the table at root parameter 1, dword 8; sites 2 and 4).
+#ifndef LARP_NO_RT
 RaytracingAccelerationStructure scene1 : register(t249, space1);
+#else
+static const uint scene1 = 0u;
+#endif
 
 SamplerState _53 : register(s0, space0);
 
@@ -1582,7 +1591,11 @@ void comp_main()
                         if ((site1_tmin <= site1_tmax) && !any(isnan(site1_origin)) && !any(isnan(site1_direction)))
                         {
                             RayDesc site1_ray = {site1_origin, site1_tmin, site1_direction, site1_tmax};
+#ifndef LARP_NO_RT
                             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> site1_q;
+#else
+                            LarpNoRtQuery site1_q = { 0u };
+#endif
                             site1_q.TraceRayInline(scene0, _2699, 192u, site1_ray);
                             while (site1_q.Proceed())
                             {
@@ -1710,7 +1723,11 @@ void comp_main()
                                 if ((site2_tmin <= site2_tmax) && !any(isnan(site2_origin)) && !any(isnan(site2_direction)))
                                 {
                                     RayDesc site2_ray = {site2_origin, site2_tmin, site2_direction, site2_tmax};
+#ifndef LARP_NO_RT
                                     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> site2_q;
+#else
+                                    LarpNoRtQuery site2_q = { 0u };
+#endif
                                     site2_q.TraceRayInline(scene1, _2699, 192u, site2_ray);
                                     while (site2_q.Proceed())
                                     {
@@ -2179,7 +2196,11 @@ void comp_main()
                                     if ((site3_tmin <= site3_tmax) && !any(isnan(site3_origin)) && !any(isnan(site3_direction)))
                                     {
                                         RayDesc site3_ray = {site3_origin, site3_tmin, site3_direction, site3_tmax};
+#ifndef LARP_NO_RT
                                         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> site3_q;
+#else
+                                        LarpNoRtQuery site3_q = { 0u };
+#endif
                                         site3_q.TraceRayInline(scene0, _2699, 192u, site3_ray);
                                         while (site3_q.Proceed())
                                         {
@@ -2275,7 +2296,11 @@ void comp_main()
                                             if ((site4_tmin <= site4_tmax) && !any(isnan(site4_origin)) && !any(isnan(site4_direction)))
                                             {
                                                 RayDesc site4_ray = {site4_origin, site4_tmin, site4_direction, site4_tmax};
+#ifndef LARP_NO_RT
                                                 RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> site4_q;
+#else
+                                                LarpNoRtQuery site4_q = { 0u };
+#endif
                                                 site4_q.TraceRayInline(scene1, _2699, 192u, site4_ray);
                                                 while (site4_q.Proceed())
                                                 {
